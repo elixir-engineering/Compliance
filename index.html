@@ -19,10 +19,12 @@
   .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
   .card h2{margin:0 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:650}
   .card .hint{color:var(--muted);font-size:12.5px;margin-bottom:14px}
-  #drop{border:2px dashed var(--line);border-radius:12px;padding:40px 20px;text-align:center;cursor:pointer;transition:.15s;background:var(--panel2)}
-  #drop:hover,#drop.over{border-color:var(--acc);background:#1b2330}
-  #drop b{display:block;font-size:16px;margin-bottom:6px}
-  #drop span{color:var(--muted);font-size:13px}
+  .drops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+  .dz{border:2px dashed var(--line);border-radius:12px;padding:34px 20px;text-align:center;cursor:pointer;transition:.15s;background:var(--panel2)}
+  .dz:hover,.dz.over{border-color:var(--acc);background:#1b2330}
+  .dz.on{border-style:solid;border-color:var(--acc2)}
+  .dz b{display:block;font-size:16px;margin-bottom:6px}
+  .dz span{color:var(--muted);font-size:13px}
   input[type=file]{display:none}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
   label.f{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;font-weight:600}
@@ -92,9 +94,20 @@
 
   <div class="card">
     <h2>Step 1 &nbsp;·&nbsp; Load salary register</h2>
-    <div class="hint">Drop the payroll export (.xlsx / .xls / .csv). Everything runs on this machine — nothing is uploaded.</div>
-    <div id="drop"><b>Drop Salary Register here</b><span>or click to browse</span></div>
+    <div class="hint">Drop the staff payroll export or the labour salary register (.xlsx / .xls / .csv). Everything runs on this machine — nothing is uploaded.</div>
+    <div class="drops">
+      <div id="drop" class="dz"><b>Staff Salary Register</b><span>payroll export with Employee Code — drop or click</span></div>
+      <div id="dropLab" class="dz"><b>Labour Salary Register</b><span>no Employee ID — EMPLOYEE NAME, LOCATION, RATES … — drop or click</span></div>
+    </div>
     <input type="file" id="file" accept=".xlsx,.xls,.csv">
+    <input type="file" id="fileLab" accept=".xlsx,.xls,.csv">
+    <div id="labOpts" class="hidden" style="margin-top:14px">
+      <div class="grid">
+        <div class="row"><label class="f">Labour wage month</label><input type="month" id="lab_month" style="width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 11px;font:13px inherit;font-family:inherit;color-scheme:dark"></div>
+        <div class="row"><label class="f">Gender (the labour register has none)</label><select id="lab_gender"><option value="Male">Male — all labourers</option><option value="Female">Female — all labourers</option><option value="">Leave blank</option></select></div>
+      </div>
+      <div class="hint" style="margin:0">Labour mode: each <b>LOCATION</b> becomes a site, forms carry no Employee ID column, the Wage Register shows the <b>daily</b> rate, and registers are written as hard values.</div>
+    </div>
     <div id="loadInfo" class="hidden" style="margin-top:14px"></div>
   </div>
 
@@ -389,29 +402,102 @@ $('c_name').addEventListener('input',e=>{if(picked(e))contractorChanged(e);});
 bookPut('contractors',$('c_name').value,$('c_ad1').value,$('c_ad2').value);saveSettings();
 
 /* ---------- file load ---------- */
-$('drop').onclick=()=>$('file').click();
-$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
-$('drop').ondragleave=()=>$('drop').classList.remove('over');
-$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');if(e.dataTransfer.files[0])handle(e.dataTransfer.files[0]);};
-$('file').onchange=e=>{if(e.target.files[0])handle(e.target.files[0]);};
+[['drop','file','staff'],['dropLab','fileLab','labour']].forEach(([d,f,kind])=>{
+  $(d).onclick=()=>$(f).click();
+  $(d).ondragover=e=>{e.preventDefault();$(d).classList.add('over');};
+  $(d).ondragleave=()=>$(d).classList.remove('over');
+  $(d).ondrop=e=>{e.preventDefault();$(d).classList.remove('over');if(e.dataTransfer.files[0])handle(e.dataTransfer.files[0],kind);};
+  $(f).onchange=e=>{if(e.target.files[0])handle(e.target.files[0],kind);e.target.value='';};
+});
 
-function handle(f){
+/* ============================================================
+   LABOUR SALARY REGISTER
+   ------------------------------------------------------------
+   Daily-rated labour has no Employee ID, gender, father's name
+   or month column. Each row is turned into the staff payroll
+   shape below, so every form, rule and PDF works unchanged;
+   LABOUR switches off the Employee ID columns and formulas.
+   ============================================================ */
+let LABOUR=false,LAB_RAW=[];
+/* labour column -> the staff column it fills (headers matched case-insensitively) */
+const LAB_COL={name:'employee name',loc:'location',desig:'designation',rate:'rates',otRate:'ot rates',
+  days:'present days',otHrs:'ot hrs',earn:'earnings',otEarn:'ot earnings',arrear:'arrears earnings',
+  other:'other earnings',gross:'gross earnings',pf:'pf',esi:'esic',pt:'pt',lwf:'lwf',shoes:'shoes',
+  adv:'advances',othDed:'other deduction',totDed:'total deduction',net:'net salary'};
+/* the labour register's own columns, written as its Salary Register sheet (no Employee ID) */
+const LAB_SR=[['SR NO',6,'#'],['EMPLOYEE NAME',26,'name'],['LOCATION',18,'loc'],['DESIGNATION',18,'desig'],
+  ['RATES',9,'rate'],['OT RATES',9,'otRate'],['PRESENT DAYS',9,'days'],['OT HRS',8,'otHrs'],['EARNINGS',11,'earn'],
+  ['OT EARNINGS',11,'otEarn'],['ARREARS EARNINGS',11,'arrear'],['Other Earnings',11,'other'],
+  ['GROSS EARNINGS',12,'gross'],['PF',9,'pf'],['ESIC',9,'esi'],['PT',8,'pt'],['LWF',8,'lwf'],['SHOES',8,'shoes'],
+  ['ADVANCES',10,'adv'],['OTHER DEDUCTION',11,'othDed'],['TOTAL DEDUCTION',12,'totDed'],['NET SALARY',12,'net']];
+const isLabourSheet=keys=>keys.includes('employee name')&&keys.includes('location');
+/* "Labour Salary Register October 2026.xlsx" -> {mo:10, yr:2026} */
+function monthFromName(s){
+  const m=String(s).match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s._-]*(\d{2,4})/i);
+  if(!m)return null;
+  const mo=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[1].toLowerCase())+1;
+  const y=+m[2];return{mo,yr:y<100?2000+y:y};
+}
+const hhmm=h=>{const t=Math.round(num(h)*60);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');};
+function labourToStaff(L){
+  const v=k=>L.__k[LAB_COL[k]],n=k=>num(v(k));
+  const [yr,mo]=($('lab_month').value||'').split('-').map(Number);
+  const o={__lab:L,__otRate:n('otRate')};
+  o[COL.code]='';o[COL.name]=txt(v('name'));o[COL.subbranch]=txt(v('loc'));o[COL.desig]=txt(v('desig'));
+  o[COL.salMonth]=mo;o[COL.salYear]=yr;o[COL.calDays]=daysInMonth(mo,yr);
+  o[COL.paidDays]=n('days');o[COL.present]=n('days');o[COL.otHours]=hhmm(n('otHrs'));
+  o[COL.rBasic]=n('rate');o[COL.monthlyRate]=n('rate');
+  o[COL.basic]=n('earn');o[COL.ot]=n('otEarn');o[COL.site]=n('other');o[COL.grossArrear]=n('arrear');
+  o[COL.gross]=n('gross');o[COL.netGross]=n('gross');
+  o[COL.pf]=n('pf');o[COL.esi]=n('esi');o[COL.pt]=n('pt');o[COL.lwf]=n('lwf');
+  o[COL.otherDed]=n('shoes')+n('adv')+n('othDed');
+  o[COL.grossDed]=n('totDed');o[COL.netTake]=n('net');
+  o[COL.gender]=$('lab_gender').value;
+  return o;
+}
+/* month or gender changed after loading: rebuild the rows */
+function labourChanged(){if(LABOUR&&LAB_RAW.length){RAW=LAB_RAW.map(labourToStaff);buildSubs();showLoaded();}}
+['lab_month','lab_gender'].forEach(id=>$(id).addEventListener('change',labourChanged));
+
+function handle(f,kind){
   FILENAME=f.name;
   const rd=new FileReader();
   rd.onload=ev=>{
     try{
       const wb=XLSX.read(ev.target.result,{type:'array',raw:true});
-      let best=null,bestN=-1;
+      /* the sheet with the most named rows of each kind (blank and total rows don't count);
+         a tie keeps the first, so a working copy never wins over the main sheet */
+      const found={staff:null,labour:null},cnt={staff:-1,labour:-1};
       wb.SheetNames.forEach(n=>{
         const js=XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:'',raw:true});
-        if(js.length>bestN&&js.length){
-          const keys=Object.keys(js[0]).map(k=>k.trim().toLowerCase());
-          if(keys.includes('sub branch')||keys.includes('employee code')||keys.includes('full name')){best=js;bestN=js.length;}
-        }
+        if(!js.length)return;
+        const keys=Object.keys(js[0]).map(k=>k.trim().toLowerCase());
+        const k=isLabourSheet(keys)?'labour':
+          (keys.includes('sub branch')||keys.includes('employee code')||keys.includes('full name'))?'staff':null;
+        if(!k)return;
+        const named=js.filter(o=>Object.keys(o).some(h=>/^(employee name|full name|employee code)$/i.test(h.trim())&&txt(o[h]))).length;
+        if(named>cnt[k]){found[k]=js;cnt[k]=named;}
       });
-      if(!best)throw new Error('No sheet with "Employee Code" / "Sub branch" columns found.');
-      RAW=best.map(o=>{const n={};for(const k in o)n[k.trim()]=o[k];return n;})
-              .filter(o=>txt(o[COL.code])||txt(o[COL.name]));
+      /* the box it was dropped on decides, unless the file only fits the other kind */
+      const use=found[kind]?kind:found.staff?'staff':found.labour?'labour':null;
+      if(!use)throw new Error(kind==='labour'
+        ?'No sheet with "EMPLOYEE NAME" and "LOCATION" columns found.'
+        :'No sheet with "Employee Code" / "Sub branch" columns found.');
+      LABOUR=use==='labour';
+      const rows=found[use].map(o=>{const n={};for(const k in o)n[k.trim()]=o[k];return n;});
+      if(LABOUR){
+        LAB_RAW=rows.map(o=>{o.__k={};for(const k in o)o.__k[k.toLowerCase()]=o[k];return o;})
+                    .filter(o=>txt(o.__k['employee name']));
+        const p=monthFromName(f.name);
+        if(p)$('lab_month').value=p.yr+'-'+String(p.mo).padStart(2,'0');
+        else if(!$('lab_month').value){const d=new Date();d.setDate(0);
+          $('lab_month').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}
+        RAW=LAB_RAW.map(labourToStaff);
+      }else{
+        RAW=rows.filter(o=>txt(o[COL.code])||txt(o[COL.name]));
+      }
+      $('labOpts').classList.toggle('hidden',!LABOUR);
+      $('drop').classList.toggle('on',!LABOUR);$('dropLab').classList.toggle('on',LABOUR);
       buildSubs();showLoaded();
     }catch(err){
       $('loadInfo').classList.remove('hidden');
@@ -542,12 +628,13 @@ function showLoaded(){
   $('loadInfo').classList.remove('hidden');
   $('loadInfo').innerHTML=`<div class="stats">
     <div class="stat"><b>${RAW.length}</b><span>Workmen</span></div>
-    <div class="stat"><b>${rawSubs}</b><span>Sub-branches</span></div>
+    <div class="stat"><b>${rawSubs}</b><span>${LABOUR?'Locations':'Sub-branches'}</span></div>
     <div class="stat"><b>${period||'—'}</b><span>Wage period</span></div>
     <div class="stat"><b>${otN}</b><span>With overtime</span></div>
     <div class="stat"><b>${gross.toLocaleString('en-IN')}</b><span>Gross ₹</span></div>
-  </div><div style="color:var(--muted);font-size:12.5px">Loaded <b>${FILENAME}</b></div>`;
-  if(!$('c_month').value)$('c_month').value=period;
+  </div><div style="color:var(--muted);font-size:12.5px">Loaded <b>${FILENAME}</b>${LABOUR?' &nbsp;·&nbsp; <b>Labour register</b>':''}</div>`;
+  $('c_month').value=period;                       // each file brings its own month
+  $('o_mode').disabled=LABOUR;modeChanged();
   if(!$('c_otpay').value)$('c_otpay').value=txt(RAW[0][COL.salDate]);
   ['cfgCard','sbCard','peCard','formCard','genCard'].forEach(i=>$(i).classList.remove('hidden'));
   renderRules();renderSB();renderPE();
@@ -566,7 +653,7 @@ const DFONT={name:'Calibri',size:11};
    'Salary Register'!C2 as a link to an external file and shows #REF!.
    modeChanged() locks the checkbox on so the combination cannot be produced. */
 let FORCE_VALUES=false;          // PDF builds always print hard values
-function MODE(){return FORCE_VALUES?'values':($('o_mode')?$('o_mode').value:'values');}
+function MODE(){return FORCE_VALUES||LABOUR?'values':($('o_mode')?$('o_mode').value:'values');}
 function modeChanged(){
   const f=MODE()==='formulas',sr=$('r_sr');
   if(f){sr.checked=true;sr.disabled=true;
@@ -608,6 +695,7 @@ function contractorLines(){
 
 /* ---------- Sheet: Salary Register ---------- */
 function sheetSalaryRegister(wb,grp){
+  if(LABOUR)return sheetLabourRegister(wb,grp);
   const ws=wb.addWorksheet('Salary Register',{views:[{state:'frozen',xSplit:3,ySplit:1}]});
   SR.forEach((c,i)=>{
     ws.getColumn(i+1).width=c[1];
@@ -627,6 +715,30 @@ function sheetSalaryRegister(wb,grp){
     });
   });
   ws.autoFilter={from:{row:1,column:1},to:{row:1,column:SR.length}};
+  return ws;
+}
+/* labour: the source sheet is the labour register's own columns, re-numbered per site */
+function sheetLabourRegister(wb,grp){
+  const ws=wb.addWorksheet('Salary Register',{views:[{state:'frozen',xSplit:2,ySplit:1}]});
+  LAB_SR.forEach((c,i)=>{
+    ws.getColumn(i+1).width=c[1];
+    const cell=ws.getCell(1,i+1);cell.value=c[0];
+    cell.font={name:'Calibri',size:10,bold:true,color:{argb:'FFFFFFFF'}};
+    cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF2F5597'}};
+    cell.alignment=CENW;cell.border=BOX;
+  });
+  ws.getRow(1).height=30;
+  grp.rows.forEach((r,i)=>{
+    const L=r.__lab;
+    LAB_SR.forEach((c,j)=>{
+      const raw=c[2]==='#'?i+1:L.__k[LAB_COL[c[2]]];
+      const cell=ws.getCell(i+2,j+1);
+      cell.value=typeof raw==='number'||c[2]==='#'?raw:txt(raw);
+      cell.font={name:'Calibri',size:10};cell.border=BOX;
+      if(typeof cell.value==='number'&&j>=4)cell.numFmt='#,##0';
+    });
+  });
+  ws.autoFilter={from:{row:1,column:1},to:{row:1,column:LAB_SR.length}};
   return ws;
 }
 
@@ -766,7 +878,8 @@ function clWageRegister(wb,grp,P){
   put(ws,'H7','For The Month of '+per.label,{font:CL_MF});
   clWork(ws,'G10',P,14);
   ws.mergeCells('B11:T11');
-  const heads=['S.No','Name of Workmen','Designation','No of Days Worked','Unit of Work Done','Monthly Rate of Wages',
+  const heads=['S.No','Name of Workmen','Designation','No of Days Worked','Unit of Work Done',
+    LABOUR?'Daily Rate of Wages':'Monthly Rate of Wages',
     'Basic +DA','HRA','Overtime','Gross','Retention Amount','Other Deduction','PF','ESIC','PT','Gross Deduction',
     'Net Salary','Signature Thumb impression of workman','Initial of contractor or his representative '];
   clHead(ws,12,2,heads,92.4,true);
@@ -804,8 +917,8 @@ function clOvertime(wb,grp,P,rows,idxOf){
   rows.forEach((r,i)=>{
     const sr=idxOf(r)+2,F=k=>ref(k,r,sr);
     clRow(ws,first+i,2,[i+1,F('Full name'),F('Father / Spouse name'),txt(r[COL.gender])||'-',F('Designation'),
-      monthDate(),F('OT hours'),F('Basic and DA(R)'),'-',F('Overtime'),paid,''],
-      [{},{a:CL_NAME},{},{},{a:CL_NAME},{n:'mmm-yy'},{},{n:M2},{},{n:M2},{n:paid instanceof Date?'mmm-yy':undefined}]);
+      monthDate(),F('OT hours'),F('Basic and DA(R)'),LABOUR?r.__otRate:'-',F('Overtime'),paid,''],
+      [{},{a:CL_NAME},{},{},{a:CL_NAME},{n:'mmm-yy'},{},{n:M2},{n:M2},{n:M2},{n:paid instanceof Date?'mmm-yy':undefined}]);
   });
   const last=first+rows.length-1;
   if(rows.length)clTotal(ws,last+1,2,heads.length,[9],first,last);
@@ -973,7 +1086,9 @@ function sheetFormD(wb,grp){
     :[cat,'-',
       sel.filter(r=>txt(r[COL.gender]).toLowerCase().startsWith('m')).length,
       sel.filter(r=>txt(r[COL.gender]).toLowerCase().startsWith('f')).length,
-      r2(aB/num(D)),aB,'-',avg(sel,COL.rHra),avg(sel,COL.rSite),'-'];
+      ...(LABOUR                                   // labour: daily rate, average earnings
+        ?[aB,avg(sel,COL.basic),'-',0,avg(sel,COL.site)]
+        :[r2(aB/num(D)),aB,'-',avg(sel,COL.rHra),avg(sel,COL.rSite)]),'-'];
     vals.forEach((v,j)=>{
       const cell=ws.getCell(row,j+2);
       cell.value=v;cell.font=CB;cell.border=BOX;
@@ -1101,6 +1216,16 @@ function mhBlank(ws,row,cols,n){
   }
   return row+n-1;
 }
+/* every workman on a register with nothing to report: name columns filled, "-" in the rest,
+   last column (remarks / signature) left blank */
+function mhNilList(ws,row,cols,grp,lead){
+  return mhBody(ws,row,cols,grp.rows.map((r,i)=>{
+    const v=lead(r,i,F=>ref(F,r,i+2));
+    while(v.length<cols.length-1)v.push('-');
+    v.push('');
+    return v;
+  }));
+}
 function mhNil(ws,row,span,note){
   merge(ws,`A${row}:${colLetter(span)}${row}`,note||'NIL',
     {font:{name:'Cambria',size:12,bold:true},align:CEN,border:1});
@@ -1133,8 +1258,18 @@ function mhDayMarks(r,per){
 function mhRates(r){
   const D=num($('c_div').value)||26;
   const monthly=num(r[COL.monthlyRate])||num(r[COL.rBasic]);
+  /* labour is paid a daily rate, with its own OT rate in the register */
+  if(LABOUR)return{monthly,normal:r2(monthly/8),ot:num(r.__otRate)||r2(monthly/8*2)};
   const normal=r2(monthly/D/8);
   return{monthly,normal,ot:r2(normal*2)};
+}
+
+/* principal employer name + address block, top right of the Form II sheets */
+function mhPrincipal(ws,L,r,P){
+  put(ws,L+r,'Name & Address of Principal Employer :-',{font:MH_LF});
+  put(ws,L+(r+1),P.pe,{font:{...MH_VF,bold:true}});
+  put(ws,L+(r+2),P.ad1,{font:MH_VF});
+  put(ws,L+(r+3),P.ad2,{font:MH_VF});
 }
 
 /* ---------- 1 · Form II — Muster Roll cum Wages (attendance) ---------- */
@@ -1154,6 +1289,7 @@ function mhFormIIAttendance(wb,grp,P){
   put(ws,'A3',c[1],{font:MH_VF});
   put(ws,'A4',c[2],{font:MH_VF});
   put(ws,'A5','Location :-  '+P.work,{font:MH_VF});
+  mhPrincipal(ws,'AE',1,P);
   merge(ws,'M2:AC2','MUSTER ROLL CUM WAGES REGISTER',{font:MH_TF,align:CEN});
   merge(ws,'M3:AC3','FORM II    SEE RULE 27 (1)',{font:MH_SF,align:CEN});
   merge(ws,'M4:AC4','Under the Minimum Wages Act, 1948',{font:MH_SF,align:CEN});
@@ -1219,6 +1355,7 @@ function mhFormIIWages(wb,grp,P){
   put(ws,'A2','NAME & ADDRESS OF COMPANY :-',{font:MH_LF});
   put(ws,'A3',c[0],{font:MH_VF}); put(ws,'A4',c[1],{font:MH_VF}); put(ws,'A5',c[2],{font:MH_VF});
   put(ws,'B6','Location :-  '+P.work,{font:MH_VF});
+  mhPrincipal(ws,'AH',2,P);
   merge(ws,'W1:AF1','MUSTER ROLL CUM WAGES REGISTER',{font:MH_TF,align:CEN});
   merge(ws,'W2:AF2','FORM II    SEE RULE 27 (1)',{font:MH_SF,align:CEN});
   merge(ws,'W3:AF3','Under the Minimum Wages Act, 1948',{font:MH_SF,align:CEN});
@@ -1248,7 +1385,7 @@ function mhFormIIWages(wb,grp,P){
       F('Calendar days'),M.present,M.hol,M.wo,0,M.pl,F('Paid days'),otToHours(r[COL.otHours]),
       F('Basic and DA'),0,F('HRA'),F('Overtime'),0,0,0,F('Site Allowance'),F('Net gross total'),
       0,0,F('PF'),0,F('ESI'),F('PT'),0,F('LWF'),F('Other Deductions(D)'),F('Gross deduction'),
-      F('Net take home'),0,F('Net take home'),'Bank Transfer'];
+      F('Net take home'),0,F('Net take home'),''];        // signature left for the workman
   });
   const last=mhBody(ws,first,cols,data);
   const sums=[];for(let i=13;i<=42;i++)sums.push(i);
@@ -1333,7 +1470,7 @@ function mhHraFormI(wb,grp,P){
   const data=grp.rows.map((r,i)=>{
     const sr=i+2,F=k=>ref(k,r,sr),nm=txt(r[COL.name]),fa=fatherOf(r);
     return[i+1,fa&&fa!=='-'?nm+'  S/o / W/o  '+fa:nm,F('Date of joining'),F('Designation'),
-      F('Basic and DA'),0,F('Basic and DA'),F('HRA'),'Bank Transfer',''];
+      F('Basic and DA'),0,F('Basic and DA'),F('HRA'),'','Bank Transfer'];   // signature left for the workman
   });
   const last=mhBody(ws,first,cols,data);
   mhTotalRow(ws,last+1,cols,first,last,[5,6,7,8],2);
@@ -1393,14 +1530,15 @@ function mhFormXVIII(wb,grp,P){
 /* ---------- 8 · Form XV — Service Certificate ---------- */
 function mhFormXV(wb,grp,P){
   const ws=mhSheet(wb,'Service Certificate');
-  const cols=[['Sl. No',6],['EMP CODE',12],['Name of workman',26,'L'],["Father's / Husband's name",20,'L'],
+  const id=LABOUR?[]:[['EMP CODE',12]],o=id.length;     // labour has no Employee ID column
+  const cols=[['Sl. No',6],...id,['Name of workman',26,'L'],["Father's / Husband's name",20,'L'],
     ['Age',6],['Address',26,'L'],['Identification Mark',14],['From',12],['To',12],
     ['Nature of work done',18,'L'],['Rate of wages (with particulars of unit in case of piece work)',18],
     ['Remarks',14]];
   mhCols(ws,cols);
   mhTitle(ws,'FORM XV','[ See Rule 77 ]','SERVICE CERTIFICATE',cols.length);
   const h=mhParties(ws,P,'MONTH');
-  merge(ws,`H${h-1}:I${h-1}`,'Total period which employed',{font:MH_LF,align:CEN,border:1});
+  merge(ws,`${colLetter(7+o)}${h-1}:${colLetter(8+o)}${h-1}`,'Total period which employed',{font:MH_LF,align:CEN,border:1});
   mhHdr(ws,h,cols,52); mhNums(ws,h+1,cols);
   const first=h+2;
   /* only workmen who left during the month need a service certificate */
@@ -1409,7 +1547,7 @@ function mhFormXV(wb,grp,P){
   if(leavers.length){
     last=mhBody(ws,first,cols,leavers.map((r,i)=>{
       const sr=grp.rows.indexOf(r)+2,F=k=>ref(k,r,sr),R=mhRates(r);
-      return[i+1,F('Employee Code'),F('Full name'),F('Father / Spouse name'),'','','',
+      return[i+1,...(o?[F('Employee Code')]:[]),F('Full name'),F('Father / Spouse name'),'','','',
         F('Date of joining'),F('Date of relieving'),F('Designation'),R.monthly,''];
     }));
   }else{
@@ -1422,7 +1560,7 @@ function mhFormXV(wb,grp,P){
 }
 
 /* ---------- 9 · Form XVI — Register of Deductions for Damage or Loss ---------- */
-function mhFormXVI(wb,P){
+function mhFormXVI(wb,grp,P){
   const ws=mhSheet(wb,'DAMAGES REG');
   const cols=[['Sl. No',6],['Name of workman',24,'L'],["Father's / Husband's name",20,'L'],['Sex',5],
     ['Designation / nature of employment',18,'L'],['Particulars of damage or loss',20,'L'],
@@ -1434,14 +1572,14 @@ function mhFormXVI(wb,P){
   mhTitle(ws,'FORM XVI','[ See Rule 59 (2) (d) ]','REGISTER OF DEDUCTIONS FOR DAMAGE OR LOSS',cols.length);
   const h=mhParties(ws,P,'MONTH');
   mhHdr(ws,h,cols,66); mhNums(ws,h+1,cols);
-  const last=mhBlank(ws,h+2,cols,5);
-  mhNil(ws,last+2,cols.length);
-  signBlock(ws,last+5,1);
+  const last=mhNilList(ws,h+2,cols,grp,(r,i,F)=>
+    [i+1,F('Full name'),F('Father / Spouse name'),txt(r[COL.gender]).charAt(0).toUpperCase()||'-',F('Designation')]);
+  signBlock(ws,last+3,1);
   return ws;
 }
 
 /* ---------- 10 · Form XVII — Register of Fines ---------- */
-function mhFormXVIIFines(wb,P){
+function mhFormXVIIFines(wb,grp,P){
   const ws=mhSheet(wb,'FINE REG');
   const cols=[['Sl. No',6],['Name of workman',24,'L'],["Father's / Husband's name",20,'L'],['Sex',5],
     ['Designation / nature of work for which fine imposed',18,'L'],
@@ -1454,9 +1592,9 @@ function mhFormXVIIFines(wb,P){
   mhTitle(ws,'FORM XVII','[ See Rule 59 (2) (d) ]','REGISTER OF FINES',cols.length);
   const h=mhParties(ws,P,'MONTH');
   mhHdr(ws,h,cols,66); mhNums(ws,h+1,cols);
-  const last=mhBlank(ws,h+2,cols,5);
-  mhNil(ws,last+2,cols.length);
-  signBlock(ws,last+5,1);
+  const last=mhNilList(ws,h+2,cols,grp,(r,i,F)=>
+    [i+1,F('Full name'),F('Father / Spouse name'),txt(r[COL.gender]).charAt(0).toUpperCase()||'-',F('Designation')]);
+  signBlock(ws,last+3,1);
   return ws;
 }
 
@@ -1465,7 +1603,8 @@ function mhBonusFormC(wb,grp,P){
   const per=periodInfo(),ay=(per.mo<=3?per.yr:per.yr+1),M2='#,##0.00';
   const ws=mhSheet(wb,'Bonus Register Form C');
   const c=contractorLines();
-  const cols=[['Sr',5],['Emp ID',12],['Name of the employee',26,'L'],["Father's Name",20,'L'],
+  const id=LABOUR?[]:[['Emp ID',12]],o=id.length;       // labour has no Employee ID column
+  const cols=[['Sr',5],...id,['Name of the employee',26,'L'],["Father's Name",20,'L'],
     ['Whether he has completed 15 years of age at the beginning of accounting year',13],
     ['Designation / Category',16,'L'],['No. of days worked in the year',11],
     ['Total salary or wages in respect of the accounting year',14,'C',M2],
@@ -1487,11 +1626,15 @@ function mhBonusFormC(wb,grp,P){
   put(ws,'D10',P.ad1,{font:MH_VF}); put(ws,'D11',P.ad2,{font:MH_VF});
   put(ws,'A13','No. of working days in the year',{font:MH_LF}); put(ws,'D13',':-',{font:MH_VF});
   const h=15;
-  merge(ws,`J${h-1}:N${h-1}`,'Deduction',{font:MH_LF,align:CEN,border:1});
+  merge(ws,`${colLetter(9+o)}${h-1}:${colLetter(13+o)}${h-1}`,'Deduction',{font:MH_LF,align:CEN,border:1});
   mhHdr(ws,h,cols,86);
-  mhNums(ws,h+1,cols,{1:1,3:2,4:3,5:4,6:5,7:6,8:7,9:8,10:9,11:10,12:'10 A',13:11,14:12,15:13,16:14,17:15,18:16});
-  const last=mhBlank(ws,h+2,cols,5);
-  mhNil(ws,last+2,cols.length,'Annual return — to be completed at the close of the accounting year');
+  /* statutory column numbers (the Emp ID column carries none) */
+  const nums={1:1};
+  ['2','3','4','5','6','7','8','9','10','10 A','11','12','13','14','15','16'].forEach((v,k)=>nums[k+2+o]=isNaN(v)?v:+v);
+  mhNums(ws,h+1,cols,nums);
+  const last=mhNilList(ws,h+2,cols,grp,(r,i,F)=>
+    [i+1,...(o?[F('Employee Code')]:[]),F('Full name'),F('Father / Spouse name'),'-',F('Designation')]);
+  mhNil(ws,last+2,cols.length,'Annual return — amounts to be completed at the close of the accounting year');
   signBlock(ws,last+5,1);
   return ws;
 }
@@ -1533,7 +1676,7 @@ function mhBonusFormD(wb,grp,P){
 }
 
 /* ---------- 13 · Form 10 — Maternity Benefit Register ---------- */
-function mhMaternity(wb,P){
+function mhMaternity(wb,grp,P){
   const per=periodInfo(),c=contractorLines();
   const ws=mhSheet(wb,'Maternity Register');
   const cols=[['Name of the Woman',22,'L'],['Date of appointment',12],['Department in which employed',14],
@@ -1559,14 +1702,25 @@ function mhMaternity(wb,P){
   const h=9;
   mhHdr(ws,h,cols,104);
   mhNums(ws,h+1,cols);
-  const last=mhBlank(ws,h+2,cols,3);
-  mhNil(ws,last+2,cols.length);
-  signBlock(ws,last+5,1);
+  /* a maternity register lists the women employed; with none, it is NIL */
+  const women=grp.rows.filter(r=>txt(r[COL.gender]).toLowerCase().startsWith('f'));
+  let last;
+  if(women.length){
+    last=mhNilList(ws,h+2,cols,{rows:women},(r,i)=>{
+      const sr=grp.rows.indexOf(r)+2,F=k=>ref(k,r,sr);
+      return[F('Full name'),F('Date of joining'),F('Department'),F('Designation')];
+    });
+    signBlock(ws,last+3,1);
+  }else{
+    last=mhBlank(ws,h+2,cols,3);
+    mhNil(ws,last+2,cols.length,'NIL — no women employed');
+    signBlock(ws,last+5,1);
+  }
   return ws;
 }
 
 /* ---------- 14 · Form 11 — ESIC Accident Book ---------- */
-function mhAccidentBook(wb,P){
+function mhAccidentBook(wb,grp,P){
   const per=periodInfo(),c=contractorLines();
   const ws=mhSheet(wb,'Accident Book');
   const cols=[['Sl No.',6],['Date of Notice',12],['Time of Notice',11],
@@ -1586,9 +1740,9 @@ function mhAccidentBook(wb,P){
   merge(ws,`I${h-1}:M${h-1}`,'Details of Injury',{font:MH_LF,align:CEN,border:1});
   mhHdr(ws,h,cols,84);
   mhNums(ws,h+1,cols);
-  const last=mhBlank(ws,h+2,cols,3);
-  mhNil(ws,last+2,cols.length);
-  signBlock(ws,last+5,1);
+  const last=mhNilList(ws,h+2,cols,grp,(r,i,F)=>
+    [i+1,'-','-',F('Full name'),txt(r[COL.gender]).charAt(0).toUpperCase()||'-']);
+  signBlock(ws,last+3,1);
   return ws;
 }
 
@@ -1645,12 +1799,12 @@ function buildMaharashtra(wb,grp,P,idxOf){
   mhHraFormA(wb,grp,P);
   mhFormXVIII(wb,grp,P);
   mhFormXV(wb,grp,P);
-  mhFormXVI(wb,P);
-  mhFormXVIIFines(wb,P);
+  mhFormXVI(wb,grp,P);
+  mhFormXVIIFines(wb,grp,P);
   mhBonusFormC(wb,grp,P);
   mhBonusFormD(wb,grp,P);
-  mhMaternity(wb,P);
-  mhAccidentBook(wb,P);
+  mhMaternity(wb,grp,P);
+  mhAccidentBook(wb,grp,P);
   mhMlwfFormC(wb,P);
   if($('r_formd').checked)  sheetFormD(wb,grp);      // Equal Remuneration Act, Form D
 }
@@ -2095,9 +2249,10 @@ $('go').onclick=async()=>{
     [rows.filter(r=>!txt(r[COL.gender])).length,'workmen with blank Gender (Form D men/women counts)'],
     [rows.filter(r=>fatherOf(r)==='-').length,"workmen with blank Father / Spouse name (Form XXIII col 3)"],
     [rows.filter(r=>!txt(r[COL.desig])).length,'workmen with blank Designation (Form D category)'],
-    [rows.filter(r=>num(r[COL.pf])>0&&!txt(r[COL.uan])).length,'PF deducted but UAN blank'],
-    [rows.filter(r=>num(r[COL.esi])>0&&!txt(r[COL.esino])).length,'ESI deducted but ESI number blank'],
-    [rows.filter(r=>num(r[COL.weekOff])===0).length,'workmen showing NIL weekly off for the whole month (Form XII col "Weekly Off")'],
+    /* the labour register carries no UAN, ESI number or weekly-off count, so these would flag everyone */
+    [LABOUR?0:rows.filter(r=>num(r[COL.pf])>0&&!txt(r[COL.uan])).length,'PF deducted but UAN blank'],
+    [LABOUR?0:rows.filter(r=>num(r[COL.esi])>0&&!txt(r[COL.esino])).length,'ESI deducted but ESI number blank'],
+    [LABOUR?0:rows.filter(r=>num(r[COL.weekOff])===0).length,'workmen showing NIL weekly off for the whole month (Form XII col "Weekly Off")'],
     [rows.filter(r=>num(r[COL.paidDays])>per.days).length,'paid days exceed days in month'],
     [rows.filter(r=>otToHours(r[COL.otHours])>0&&num(r[COL.ot])===0).length,'OT hours recorded but nil OT paid'],
     [groups.some(g=>peOf(g.name).fmt==='mh')?rows.filter(r=>!dojOf(r)).length:0,
